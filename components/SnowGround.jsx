@@ -190,7 +190,495 @@ export function getTerrainHeight(x, z) {
   return h
 }
 
-/* ---------------- Шейдеры ---------------- */
+/* ---------------- Генератор карты следов на снегу ---------------- */
+
+function catmullRom2D(p0, p1, p2, p3, t) {
+  const t2 = t * t
+  const t3 = t2 * t
+  const x =
+    0.5 *
+    (2 * p1[0] +
+      (-p0[0] + p2[0]) * t +
+      (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 +
+      (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
+  const z =
+    0.5 *
+    (2 * p1[1] +
+      (-p0[1] + p2[1]) * t +
+      (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 +
+      (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+  return [x, z]
+}
+
+function createFootprintTexture() {
+  if (typeof document === 'undefined') return null
+
+  const SIZE = 2048
+  const RANGE = 42
+  const scale = SIZE / RANGE
+
+  const canvas = document.createElement('canvas')
+  canvas.width = SIZE
+  canvas.height = SIZE
+  const ctx = canvas.getContext('2d')
+
+  ctx.fillStyle = '#000000'
+  ctx.fillRect(0, 0, SIZE, SIZE)
+
+  const worldToPx = (x, z) => [(x / RANGE + 0.5) * SIZE, (z / RANGE + 0.5) * SIZE]
+
+  // --- Отпечаток ботинка ---
+  const drawBoot = (x, z, angle, side, mul = 1) => {
+    const [cx, cy] = worldToPx(x, z)
+    const s = scale * mul
+
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(angle)
+
+    // Внешний выдавленный бортик
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.30)'
+    ctx.beginPath()
+    ctx.ellipse(-0.072 * s, 0, 0.068 * s, 0.056 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(-0.004 * s, side * 0.004 * s, 0.058 * s, 0.040 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.ellipse(0.068 * s, -side * 0.005 * s, 0.082 * s, 0.062 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Ядро углубления
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.98)'
+    // пятка
+    ctx.beginPath()
+    ctx.ellipse(-0.072 * s, 0, 0.052 * s, 0.042 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+    // перемычка
+    ctx.beginPath()
+    ctx.ellipse(-0.004 * s, side * 0.004 * s, 0.046 * s, 0.030 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+    // носок
+    ctx.beginPath()
+    ctx.ellipse(0.068 * s, -side * 0.005 * s, 0.066 * s, 0.048 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Выемка-перемычка
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.36)'
+    ctx.fillRect(-0.029 * s, -0.054 * s, 0.011 * s, 0.108 * s)
+
+    ctx.restore()
+  }
+
+  // --- Отпечаток лапы (медведь / тигр) ---
+  const drawPaw = (x, z, angle, sizeMul = 1, type = 'bear') => {
+    const [cx, cy] = worldToPx(x, z)
+    const s = scale * sizeMul
+
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(angle)
+
+    const halo = 'rgba(255, 255, 255, 0.28)'
+    const core = 'rgba(255, 255, 255, 0.98)'
+
+    // Внешний контур лапы
+    ctx.fillStyle = halo
+    ctx.beginPath()
+    ctx.ellipse(-0.015 * s, 0, 0.070 * s, 0.060 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    const toeAngles = type === 'bear' ? [-0.82, -0.28, 0.28, 0.82] : [-0.72, -0.24, 0.24, 0.72]
+    toeAngles.forEach((a) => {
+      const tx = 0.072 * s * Math.cos(a)
+      const ty = 0.074 * s * Math.sin(a)
+      ctx.beginPath()
+      ctx.ellipse(tx, ty, 0.032 * s, 0.028 * s, a, 0, Math.PI * 2)
+      ctx.fill()
+    })
+
+    // Основная подушечка
+    ctx.fillStyle = core
+    ctx.beginPath()
+    ctx.ellipse(-0.015 * s, 0, 0.052 * s, 0.044 * s, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Пальцы
+    toeAngles.forEach((a) => {
+      const tx = 0.072 * s * Math.cos(a)
+      const ty = 0.074 * s * Math.sin(a)
+      ctx.beginPath()
+      ctx.ellipse(tx, ty, 0.023 * s, 0.020 * s, a, 0, Math.PI * 2)
+      ctx.fill()
+    })
+
+    // Когти у медведя
+    if (type === 'bear') {
+      toeAngles.forEach((a) => {
+        const cx2 = 0.105 * s * Math.cos(a)
+        const cy2 = 0.105 * s * Math.sin(a)
+        ctx.beginPath()
+        ctx.ellipse(cx2, cy2, 0.010 * s, 0.006 * s, a, 0, Math.PI * 2)
+        ctx.fill()
+      })
+    }
+
+    ctx.restore()
+  }
+
+  // --- Маршруты людей и зверей ---
+  const trails = [
+    // Домик 1 -> круг вокруг ёлки
+    {
+      closed: false,
+      step: 0.62,
+      startOffset: 0.15,
+      pts: [
+        [-6.25, -3.65],
+        [-5.0, -2.6],
+        [-4.4, -0.8],
+        [-4.9, 1.4],
+        [-5.1, 2.2],
+      ],
+    },
+    // Домик 2 -> домик 1
+    {
+      closed: false,
+      step: 0.62,
+      startOffset: 0.3,
+      pts: [
+        [-12.85, -11.25],
+        [-10.9, -9.0],
+        [-8.7, -6.6],
+        [-6.5, -4.2],
+      ],
+    },
+    // Домик 3 -> правый круг
+    {
+      closed: false,
+      step: 0.62,
+      startOffset: 0.1,
+      pts: [
+        [8.2, -5.65],
+        [6.5, -4.0],
+        [5.2, -1.6],
+        [5.2, 0.9],
+        [4.8, 3.1],
+        [3.6, 4.2],
+      ],
+    },
+    // Задняя тропинка за ёлкой
+    {
+      closed: false,
+      step: 0.64,
+      startOffset: 0.45,
+      pts: [
+        [-5.8, -4.4],
+        [-4.0, -5.9],
+        [-1.0, -6.3],
+        [2.2, -6.1],
+        [5.0, -5.2],
+        [7.2, -5.1],
+      ],
+    },
+    // Передняя тропинка от зрителя
+    {
+      closed: false,
+      step: 0.64,
+      startOffset: 0.2,
+      pts: [
+        [1.1, 14.2],
+        [0.2, 11.5],
+        [-0.8, 8.7],
+        [0.3, 6.1],
+        [2.1, 5.1],
+      ],
+    },
+    // Большой круг вокруг ёлки и подарков
+    {
+      closed: true,
+      step: 0.62,
+      startOffset: 0.18,
+      pts: [
+        [5.35, 0.2],
+        [4.65, 2.65],
+        [2.85, 4.55],
+        [0.25, 5.25],
+        [-2.45, 4.55],
+        [-4.65, 2.55],
+        [-5.35, -0.1],
+        [-4.65, -2.65],
+        [-2.75, -4.55],
+        [0.05, -5.25],
+        [2.85, -4.55],
+        [4.75, -2.55],
+      ],
+    },
+    // Внутренняя дуга
+    {
+      closed: false,
+      step: 0.58,
+      startOffset: 0.32,
+      pts: [
+        [-4.65, 0.35],
+        [-3.55, 1.55],
+        [-2.15, 2.95],
+        [-0.45, 3.55],
+        [1.35, 3.25],
+        [2.75, 2.05],
+        [3.55, 0.35],
+        [4.65, -0.45],
+      ],
+    },
+    // Подходы к подаркам
+    {
+      closed: false,
+      step: 0.5,
+      startOffset: 0.05,
+      pts: [
+        [-5.05, 3.4],
+        [-4.25, 3.25],
+        [-3.65, 3.1],
+      ],
+    },
+    {
+      closed: false,
+      step: 0.5,
+      startOffset: 0.05,
+      pts: [
+        [0.4, 5.15],
+        [0.3, 4.55],
+      ],
+    },
+    {
+      closed: false,
+      step: 0.5,
+      startOffset: 0.05,
+      pts: [
+        [4.35, 3.6],
+        [3.65, 3.35],
+      ],
+    },
+    // Домик 2 -> задняя тропинка
+    {
+      closed: false,
+      step: 0.64,
+      startOffset: 0.25,
+      pts: [
+        [-12.7, -11.0],
+        [-11.4, -9.8],
+        [-9.4, -8.2],
+        [-6.8, -6.6],
+        [-4.2, -5.9],
+      ],
+    },
+
+    // --- СЛЕДЫ ДЕВОЧКИ (маленькие, ведут к (3.8, 4.4) и кружок вокруг неё) ---
+    {
+      closed: false,
+      step: 0.42,
+      startOffset: 0.05,
+      bootMul: 0.72,
+      force: true,
+      pts: [
+        [6.3, 5.6],
+        [5.2, 5.1],
+        [4.45, 4.75],
+        [3.85, 4.45],
+      ],
+    },
+    {
+      closed: true,
+      step: 0.39,
+      startOffset: 0.04,
+      bootMul: 0.68,
+      force: true,
+      pts: [
+        [3.48, 4.12],
+        [4.14, 4.16],
+        [4.28, 4.72],
+        [3.66, 4.84],
+      ],
+    },
+
+    // --- СЛЕДЫ БЕЛОГО МЕДВЕДЯ (к (9.6, 2.6)) ---
+    {
+      closed: false,
+      step: 0.78,
+      startOffset: 0.2,
+      paw: 'bear',
+      pawSize: 1.3,
+      pts: [
+        [14.6, -1.4],
+        [12.6, 0.7],
+        [11.0, 1.9],
+        [9.65, 2.55],
+      ],
+    },
+    {
+      closed: false,
+      step: 0.82,
+      startOffset: 0.3,
+      paw: 'bear',
+      pawSize: 1.25,
+      pts: [
+        [12.6, 5.4],
+        [11.2, 4.2],
+        [10.1, 3.2],
+      ],
+    },
+
+    // --- СЛЕДЫ АМУРСКОГО ТИГРА (к (-7.8, 5.8)) ---
+    {
+      closed: false,
+      step: 0.68,
+      startOffset: 0.15,
+      paw: 'tiger',
+      pawSize: 1.02,
+      pts: [
+        [-13.6, 1.4],
+        [-11.4, 3.3],
+        [-9.5, 4.7],
+        [-7.9, 5.75],
+      ],
+    },
+    {
+      closed: false,
+      step: 0.7,
+      startOffset: 0.25,
+      paw: 'tiger',
+      pawSize: 0.98,
+      pts: [
+        [-5.2, 8.4],
+        [-6.5, 7.1],
+        [-7.4, 6.1],
+      ],
+    },
+  ]
+
+  const cabins = [
+    [-7.2, -5.2],
+    [-14.2, -12.5],
+    [9.2, -7.2],
+  ]
+  const gifts = [
+    [-3.05, 2.95],
+    [2.9, 3.05],
+    [0.2, 3.9],
+  ]
+
+  const isValidSpot = (x, z) => {
+    if (getTerrainHeight(x, z) > 2.2) return false
+    if (Math.hypot(x, z) < 3.25) return false
+    for (let i = 0; i < cabins.length; i++) {
+      if (Math.hypot(x - cabins[i][0], z - cabins[i][1]) < 1.85) return false
+    }
+    for (let i = 0; i < gifts.length; i++) {
+      if (Math.hypot(x - gifts[i][0], z - gifts[i][1]) < 0.58) return false
+    }
+    return true
+  }
+
+  trails.forEach((trail) => {
+    const raw = trail.pts
+    const n = raw.length
+    const poly = []
+    const subSteps = 22
+
+    if (trail.closed) {
+      for (let i = 0; i < n; i++) {
+        const p0 = raw[(i - 1 + n) % n]
+        const p1 = raw[i]
+        const p2 = raw[(i + 1) % n]
+        const p3 = raw[(i + 2) % n]
+        for (let s = 0; s < subSteps; s++) {
+          poly.push(catmullRom2D(p0, p1, p2, p3, s / subSteps))
+        }
+      }
+      poly.push(poly[0])
+    } else {
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = raw[Math.max(0, i - 1)]
+        const p1 = raw[i]
+        const p2 = raw[i + 1]
+        const p3 = raw[Math.min(n - 1, i + 2)]
+        for (let s = 0; s < subSteps; s++) {
+          poly.push(catmullRom2D(p0, p1, p2, p3, s / subSteps))
+        }
+      }
+      poly.push(raw[n - 1])
+    }
+
+    const cum = [0]
+    for (let i = 1; i < poly.length; i++) {
+      const dx = poly[i][0] - poly[i - 1][0]
+      const dz = poly[i][1] - poly[i - 1][1]
+      cum.push(cum[i - 1] + Math.hypot(dx, dz))
+    }
+    const totalLen = cum[cum.length - 1]
+    if (totalLen < 0.2) return
+
+    let segIdx = 0
+    let dist = trail.startOffset || 0
+    let footIndex = 0
+
+    const sampleAt = (d) => {
+      const clamped = Math.max(0, Math.min(totalLen - 0.001, d))
+      while (segIdx < cum.length - 2 && cum[segIdx + 1] < clamped) {
+        segIdx++
+      }
+      const d0 = cum[segIdx]
+      const d1 = cum[segIdx + 1]
+      const t = d1 > d0 ? (clamped - d0) / (d1 - d0) : 0
+      const p1 = poly[segIdx]
+      const p2 = poly[segIdx + 1]
+      const x = p1[0] + (p2[0] - p1[0]) * t
+      const z = p1[1] + (p2[1] - p1[1]) * t
+      let tx = p2[0] - p1[0]
+      let tz = p2[1] - p1[1]
+      const len = Math.hypot(tx, tz) || 1
+      tx /= len
+      tz /= len
+      return { x, z, tx, tz }
+    }
+
+    while (dist <= totalLen - 0.08) {
+      const { x, z, tx, tz } = sampleAt(dist)
+      const side = footIndex % 2 === 0 ? 1 : -1
+      const lateral = trail.paw ? 0.16 : 0.135
+      const px = x + -tz * side * lateral
+      const pz = z + tx * side * lateral
+
+      const allowed = trail.force || isValidSpot(px, pz)
+      if (allowed) {
+        const jitterAng = (Math.random() - 0.5) * 0.14
+        const jitterMul = 0.92 + Math.random() * 0.16
+        const ang = Math.atan2(tz, tx) + jitterAng
+
+        if (trail.paw) {
+          drawPaw(px, pz, ang, (trail.pawSize || 1) * jitterMul, trail.paw)
+        } else {
+          drawBoot(px, pz, ang, side, (trail.bootMul || 1) * jitterMul)
+        }
+      }
+
+      dist += trail.step
+      footIndex++
+    }
+  })
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.flipY = false
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  return tex
+}
+
+/* ---------------- Шейдеры рельефа ---------------- */
 
 const terrainVertexShader = `
   varying vec3 vWorldPos;
@@ -212,6 +700,7 @@ const terrainFragmentShader = `
   varying vec3 vNormalWorld;
 
   uniform float uTime;
+  uniform sampler2D uFootprints;
   uniform vec3 uFogColor;
   uniform float uFogNear;
   uniform float uFogFar;
@@ -273,6 +762,12 @@ const terrainFragmentShader = `
     return dunes * 0.58 + swells * 0.22 + ripples * 0.2;
   }
 
+  float footprintAt(vec2 xz) {
+    vec2 uv = xz / 42.0 + 0.5;
+    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) return 0.0;
+    return texture2D(uFootprints, uv).r;
+  }
+
   void main() {
     vec2 xz = vWorldPos.xz;
     float rDist = length(xz);
@@ -293,6 +788,22 @@ const terrainFragmentShader = `
 
     vec3 Nsnow = normalize(Ngeo + bumpVec * bumpStrength);
 
+    // --- Следы ---
+    float fp0 = footprintAt(xz);
+    float fpEps = 0.075;
+    float fpXp = footprintAt(xz + vec2(fpEps, 0.0));
+    float fpXm = footprintAt(xz - vec2(fpEps, 0.0));
+    float fpZp = footprintAt(xz + vec2(0.0, fpEps));
+    float fpZm = footprintAt(xz - vec2(0.0, fpEps));
+    vec2 fpGrad = vec2(fpXp - fpXm, fpZp - fpZm) / (2.0 * fpEps);
+
+    float fpFade = 1.0 - smoothstep(18.0, 36.0, distCam);
+    fp0 *= fpFade;
+    fpGrad *= fpFade;
+
+    Nsnow = normalize(Nsnow + vec3(fpGrad.x, 0.0, fpGrad.y) * 0.46);
+
+    // --- Маска скал и снега ---
     float macroNoise = fbm(xz * 0.042 + vec2(1.3, -2.1));
     float snowPatch = fbm(xz * 0.125 + vec2(-4.7, 3.2) + vHeight * 0.035);
     float rockDetail = ridged(xz * 0.22 + vec2(vHeight * 0.06, 5.1));
@@ -312,7 +823,6 @@ const terrainFragmentShader = `
     float rockMask = smoothstep(0.64, 0.84, rockScore) * (1.0 - lowSnowLock * 0.95);
     float snowMask = 1.0 - rockMask;
 
-    // Приглушённая холодная палитра снега — без клиппинга в белый
     vec3 snowDeepShadow = vec3(0.20, 0.30, 0.52);
     vec3 snowShadow     = vec3(0.34, 0.46, 0.68);
     vec3 snowMid        = vec3(0.49, 0.60, 0.77);
@@ -337,7 +847,8 @@ const terrainFragmentShader = `
     float reliefT = clamp(
       wrapMoon * 0.46 +
       hemiSnow * 0.34 +
-      (b0 - 0.48) * 0.68 +
+      (b0 - 0.48) * 0.68 -
+      fp0 * 0.30 +
       0.04,
       0.0,
       1.0
@@ -351,7 +862,6 @@ const terrainFragmentShader = `
     float diff2Rock = max(dot(Ngeo, Laurora), 0.0);
     float hemiRock = 0.5 + 0.5 * Ngeo.y;
 
-    // Контролируемая яркость: пик снега ~0.76, не попадает в Bloom
     vec3 snowLight =
       vec3(0.84, 0.83, 0.81) * (0.22 + 0.56 * wrapMoon) +
       vec3(0.22, 0.36, 0.56) * (0.26 * wrapAurora) +
@@ -371,14 +881,19 @@ const terrainFragmentShader = `
 
     vec3 col = mix(colRock, colSnow, snowMask);
 
-    // Мягкий блик на гребнях
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 H = normalize(Lmoon + V);
     float sheen = pow(max(dot(Nsnow, H), 0.0), 10.0);
     float crestBoost = smoothstep(0.55, 0.88, reliefT);
     col += vec3(0.68, 0.78, 0.92) * sheen * snowMask * (0.09 + 0.07 * crestBoost) * (0.4 + 0.6 * nearDetail);
 
-    // Умеренный тёплый свет от 3 домиков и ёлки
+    // Контрастные углубления следов
+    float fpEdge = length(fpGrad);
+    col *= 1.0 - fp0 * 0.40 * snowMask;
+    col = mix(col, vec3(0.11, 0.18, 0.35), fp0 * 0.50 * snowMask);
+    col += vec3(0.26, 0.34, 0.48) * min(fpEdge * 0.18, 0.24) * snowMask;
+
+    // Тёплый свет от домиков и ёлки
     float warm = 0.0;
     vec2 d1 = xz - vec2(-7.2, -4.0);
     warm += exp(-dot(d1, d1) / 13.0) * 1.0;
@@ -391,7 +906,7 @@ const terrainFragmentShader = `
 
     col += vec3(0.82, 0.50, 0.20) * warm * snowMask * 0.15;
 
-    // Контактные тени (AO)
+    // Контактные тени
     float ao = 1.0;
     ao *= 1.0 - 0.55 * exp(-dot(xz, xz) / 6.5);
 
@@ -417,7 +932,6 @@ const terrainFragmentShader = `
     float aoFade = (1.0 - smoothstep(15.0, 34.0, rDist)) * snowMask;
     col *= mix(1.0, ao, aoFade);
 
-    // Дымка у подножия гор
     float footMist =
       smoothstep(20.0, 38.0, rDist) *
       (1.0 - smoothstep(54.0, 86.0, rDist)) *
@@ -465,7 +979,6 @@ function SnowDrift({ x, z, sx, sy, sz, rot }) {
     const pos = g.attributes.position
     const colors = new Float32Array(pos.count * 3)
 
-    // Приглушённые цвета под стать шейдеру снега
     const cBottom = new THREE.Color('#23375e')
     const cMid = new THREE.Color('#415a87')
     const cTop = new THREE.Color('#6179a3')
@@ -527,6 +1040,8 @@ function SnowDrift({ x, z, sx, sy, sz, rot }) {
 export default function SnowGround() {
   const matRef = useRef()
 
+  const footprintTex = useMemo(() => createFootprintTexture(), [])
+
   const geometry = useMemo(() => {
     const SIZE = 270
     const SEG = 190
@@ -557,11 +1072,12 @@ export default function SnowGround() {
   const uniforms = useMemo(
     () => ({
       uTime: { value: 0 },
+      uFootprints: { value: footprintTex },
       uFogColor: { value: new THREE.Color('#080c18') },
       uFogNear: { value: 54 },
       uFogFar: { value: 134 },
     }),
-    []
+    [footprintTex]
   )
 
   useFrame((state) => {

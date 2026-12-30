@@ -7,6 +7,7 @@ import Snowfall from './Snowfall'
 import Aurora from './Aurora'
 import SnowGround from './SnowGround'
 import BackgroundScene from './BackgroundScene'
+import People from './People'
 
 function CameraRig() {
   const { size } = useThree()
@@ -51,7 +52,6 @@ export default function TreeScene({ onSelectWish, opened }) {
       <color attach="background" args={['#050814']} />
       <fog attach="fog" args={['#080c18', 54, 134]} />
 
-      {/* Подняли общий свет для ели, домиков и леса; снег приглушён в шейдере */}
       <ambientLight intensity={0.68} color="#fff2e2" />
       <hemisphereLight args={['#c2dcff', '#2a1c38', 0.62]} />
       <directionalLight position={[8, 13, 9]} intensity={1.2} color="#fff1dd" />
@@ -67,12 +67,12 @@ export default function TreeScene({ onSelectWish, opened }) {
 
       <Aurora />
       <BackgroundScene />
+      <People />
       <SnowGround />
       <Snowfall />
       <ChristmasTree onSelectWish={onSelectWish} openedIds={opened} />
       <CameraRig />
 
-      {/* Порог 0.92: светятся только звёздочка, окна и лампочки */}
       <EffectComposer multisampling={0}>
         <Bloom
           intensity={0.58}
